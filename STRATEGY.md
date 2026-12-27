@@ -1,106 +1,68 @@
-# QuantStorm_RobustPosterior — Strategy Documentation
+# Strategy
 
-## Author
-|**Name:**| Aashutosh Kumar  |
-|**College:**| Netaji Subhas University of Technology (NSUT)|  
-|**Roll Number:**| 2025UME7607|  
-|**Email:**| 102ashutoshkumar@gmail.com|
+How `RobustPosterior.py` makes each decision. The formulas are in [MATHEMATICS.md](MATHEMATICS.md), and the full rules are in [RULEBOOK.md](RULEBOOK.md).
 
----
+**Author:** Aashutosh Kumar, Netaji Subhas University of Technology (NSUT)
 
-## Overview
+**Result:** global rank 137, best score +77, beat all 10 benchmark bots
 
-This bot was developed for **QuantStorm 2026** — a two-player, zero-sum game of incomplete information. The objective is to maximize PnL against a field of competing bots.
+## 1. Estimate the score
 
-|**Final Result:**| Rank 137  |
-|**Key Achievement:**| Beat all 10 benchmark bots with +77 Score during the 36-hour challenge extension.|
-|**Duration**|36 hours(24 + 12 extension)|
-
----
-
-## The Game: Divided Oracle
-
-- A hidden score `S` is the sum of 40 coins (each `+1` or `-1`)
-- Each player holds 20 coins, revealed 4 per round over 5 rounds
-- Players bid Tactical Energy (TE) on 5 powers in auctions
-- Players negotiate contracts on `S` before it is revealed
-- The game is strictly zero-sum
-
----
-
-## Core Strategy Components
-
-### 1. Robust Posterior Belief System
-
-**Mathematical Foundation:**
-
-The bot estimates the final score `S` using a conservative posterior:
+The bot starts from the coins it can see: its own, plus any the FORESIGHT power reveals. The middle of the opponent's opening quote hints at the coins they hold, so the bot adds part of that hint.
 
 ```python
-mean = k_mine + foresight_sum + reliability × opponent_anchor_residual
-sd = sqrt(unseen) × (1 - 0.18 × reliability)
+mean = k_mine + foresight_sum + reliability * residual_anchor
+sd   = sqrt(unseen) * (1 - 0.18 * reliability)
+```
 
----
+- **Wide quotes count for less.** `reliability` starts at 0.78 and falls as the quote gets wider.
+- **Only opening quotes count.** Later quotes partly reflect the bot's own moves, so using them would count its own actions as evidence.
+- **Nothing is counted twice.** When FORESIGHT has already shown some of the opponent's coins, their expected share is taken out of the hint. In rounds 1 to 4 FORESIGHT shows all of the opponent's revealed coins, so the quote is ignored completely.
 
-### 2. Exact Lattice EV Calculation
+## 2. Price a contract
 
-**Mathematical Foundation:**
-
-Instead of approximating expected value, the bot computes it exactly using combinatorial probabilities:
-
-```python
-EV = Σ [comb(unseen, plus) / 2^unseen × pnl(score, price)]
-
----
-
-### 3. Maker Obligation Edge Exploitation
-
-**Mathematical Foundation:**
-
-The engine charges Maker obligation based on straddle_prob(r, w) — the probability an honestly-centered quote of width w contains S. The edge comes from:
+The bot adds up profit or loss over every possible total of the unseen coins, weighted by its binomial probability.
 
 ```python
-E[transfer] = MAKER_OBLIGATION × (p_true(w) - p_default(w))
+EV = sum(comb(unseen, plus) * pnl(plus) for plus in range(unseen + 1)) / 2**unseen
+```
 
----
+If the bot holds SUBSTITUTE, each loss is capped at 2 ticks before averaging.
 
-### 4. TE Shadow Pricing
+## 3. Choose the opening quote
 
-**Mathematical Foundation:**
+The bot centres its quote on its estimate of `S`. Without FORESIGHT it uses the narrowest allowed width, because extra width costs money.
 
-Tactical Energy has opportunity cost beyond its flat salvage value:
+With FORESIGHT it knows more than the game assumes when setting the Maker's reward, so its quote contains `S` more often than it is charged for. It checks every allowed width and picks the one with the largest edge after the cost of quoting wider.
+
+## 4. Bid for powers
+
+Each power has a base value for each round, adjusted to the current position:
+
+| Power | Adjustment |
+|---|---|
+| FORESIGHT | Worth more as Maker, by the quoting edge above |
+| TRICK_ROOM, STEALTH_ROCK | Worth more when trades have often been forced |
+| SUBSTITUTE | Worth more when the score is less certain |
+| TRANSFORM | Worth most when the bot's own hand is close to zero |
+
+The bot turns that value into energy at a fixed rate, the 0.08 ticks each unspent point is worth, and bids 60% of it. It bids more only to beat what the opponent tends to pay, and only up to 72% of the value. It holds back 2 points in rounds 1 and 2, and never bids more than one point above the opponent's remaining energy.
+
+## 5. Negotiate
+
+Before the last turn, the bot accepts if the expected profit is above `0.12 + 0.04 * sd`. Otherwise it counters around its estimate.
+
+On the last turn it compares three choices and takes the best: buy, sell, or force a trade at the midpoint and pay the 2-tick fee.
+
+## 6. Use TRANSFORM
+
+If the bot wins TRANSFORM, it swaps hands only when the opponent's hand looks clearly stronger:
 
 ```python
-rate = TE_PER_TICK × (1 - TE_RESERVE_STRENGTH × scarcity)
+abs(opponent_estimate) > abs(k_mine) + 1.25
+```
 
----
+## What I would test next
 
-### 5. Auction Power Valuation
-
-####calibrated base value for each round each power each value 
-
-```python
-shaded = floor(0.60 × fair_te)
-
-## Usage 
-
-duel against baseline
-**python backtester.py --bot1 RobustPosterior.py --bot2 rational.py**
-
-validate submission
-**python backtester.py --validate RobustPosterior.py**
-
-Test under tournament conditions
-**python backtester.py --bot1 RobustPosterior.py --bot2 strategies/rational.py --isolate**
-
-## Conclusion
-
-This bot represents the culmination of 36 hours of intense iteration — from catastrophic failures to beating all benchmark bots. The mathematical rigor (exact EV, provable edges, dynamic pricing) is the foundation of its success.
-**The key insight:** In a zero-sum game of incomplete information, the edges come from:**
-|**Information asymmetry**|
-|**Exact computation**|
-|**Budget discipline **|
-|**Adaptive behaviour**|
-
-
-
+- **Price energy by scarcity.** The fixed rate ignores how many rounds are left. A rate that rises when future powers are likely to be worth buying could spend the budget better. I worked through this idea, but it is not in the submitted bot.
+- **Narrow the pricing distribution.** The opponent's quote moves the centre of the bot's estimate, but contracts are still priced with the full spread of the unseen coins.

@@ -1,6 +1,6 @@
 # Name: Aashutosh Kumar
 # College: Netaji Subhas University of Technology (NSUT)
-# Roll Number: 2025UME7607
+# Roll Number: Not published
 # Email: 102ashutoshkumar@gmail.com
 
 import math
